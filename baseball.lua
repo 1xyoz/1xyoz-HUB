@@ -398,7 +398,16 @@ local function printScan()
 	end
 	local ball = getBall()
 	print("[BaseballHelper] current ball: " .. (ball and ball:GetFullName() or "none"))
-	notify("스캔 결과를 콘솔(F9)에 출력했어. 움직이는 공이 있을 때 눌러 줘.")
+	local names, seen = {}, {}
+	for _, e in ipairs(list) do
+		local name = e.part.Name
+		if not seen[name] then
+			seen[name] = true
+			names[#names + 1] = name
+		end
+	end
+	notify(#names > 0 and ("움직인 파트 " .. #names .. "개를 '공 고정' 목록에 넣었어.") or "최근 5초 동안 움직인 공 후보가 없어. 투구 중에 다시 눌러 줘.")
+	return names
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -659,7 +668,7 @@ end
 
 local UI_URL = "https://raw.githubusercontent.com/1xyoz/1xyoz-ui/main/main.lua"
 local UI_IDS = {
-	"BH_BallEsp", "BH_EspTransparency", "BH_EspColor", "BH_Fly", "BH_FlySpeed",
+	"BH_BallEsp", "BH_BallLock", "BH_EspTransparency", "BH_EspColor", "BH_Fly", "BH_FlySpeed",
 	"BH_WalkSpeed", "BH_WalkSpeedValue", "BH_InfJump", "BH_JumpPower", "BH_JumpPowerValue",
 }
 
@@ -707,7 +716,7 @@ end
 
 print("[BaseballHelper] UI ready (" .. (uiOwned and "loaded" or "reused") .. ")")
 local uiWindow = Ui:CreateWindow()
-local tab = uiWindow:AddTab("baseball")
+local tab = uiWindow:AddTab("main")
 tab:ShowTab()
 
 local function unload() end -- replaced below; referenced by the Unload button
@@ -721,7 +730,7 @@ ballBox:AddToggle("BH_BallEsp", {
 	end,
 })
 ballBox:AddSlider("BH_EspTransparency", {
-	Text = "ESP 투명도", Min = 0, Max = 1, Rounding = 2, Default = CONFIG.Esp.Transparency,
+	Text = "ESP 투명도 (높을수록 투명)", Min = 0, Max = 0.9, Rounding = 2, Default = CONFIG.Esp.Transparency,
 	Callback = function(v)
 		CONFIG.Esp.Transparency = v
 		applyMarkerStyle()
@@ -736,12 +745,38 @@ ballBox:AddColorPicker("BH_EspColor", {
 })
 ballBox:AddDivider()
 ballBox:AddButton("공으로 텔레포트", teleportToBall)
-ballBox:AddButton("공 스캔 (F9 콘솔)", printScan)
+local AUTO = "자동"
+local ballLock = ballBox:AddDropdown("BH_BallLock", {
+	Text = "공 고정", Values = { AUTO }, Default = AUTO,
+	Callback = function(v)
+		local name = (v == nil or v == AUTO) and "" or tostring(v)
+		if name == CONFIG.Ball.Name then return end
+		CONFIG.Ball.Name = name
+		rebuildCandidates()
+		trackerReset(nil)
+		notify(name == "" and "공: 자동 감지" or ("공 고정: " .. name))
+	end,
+})
+ballBox:AddButton("공 스캔 (목록 갱신)", function()
+	local names = printScan()
+	local values = { AUTO }
+	local keep = AUTO
+	for _, name in ipairs(names) do
+		values[#values + 1] = name
+		if name == CONFIG.Ball.Name then keep = name end
+	end
+	if CONFIG.Ball.Name ~= "" and keep == AUTO then
+		values[#values + 1] = CONFIG.Ball.Name
+		keep = CONFIG.Ball.Name
+	end
+	ballLock:SetValues(values)
+	ballLock:SetValue(keep)
+end)
 local ballStatus = ballBox:AddLabel("공: 찾는 중")
 
 local moveBox = tab:AddRightGroupbox("Movement")
 moveBox:AddToggle("BH_Fly", {
-	Text = "Fly (Space 위 / Ctrl 아래)",
+	Text = "Fly (카메라 방향으로 이동)",
 	Callback = function(v)
 		State.Fly = v
 		if not v then destroyFlyObjects() end
@@ -781,7 +816,7 @@ moveBox:AddSlider("BH_JumpPowerValue", {
 })
 
 local scriptBox = tab:AddRightGroupbox("Script")
-scriptBox:AddLabel("RightShift: 메뉴 숨기기/보이기")
+scriptBox:AddLabel("메뉴: 왼쪽 위 Toggle UI")
 scriptBox:AddButton("스크립트 종료 (Unload)", function() unload() end)
 
 local function updateBallStatus()
@@ -895,21 +930,15 @@ unload = function()
 	if uiOwned then
 		pcall(function() Ui:Unload() end)
 	else
-		-- Shared library (e.g. loaded by the hub): remove only this script's tab and widgets.
+		-- Shared library (e.g. loaded by the hub): remove only this script's groupboxes from main.
 		pcall(function()
-			for i, t in ipairs(uiWindow.Tabs) do
-				if t == tab then
-					table.remove(uiWindow.Tabs, i)
-					break
-				end
+			for _, box in ipairs({ ballBox, moveBox, scriptBox }) do
+				box.Instance:Destroy()
 			end
-			tab.Button:Destroy()
-			tab.Page:Destroy()
 			for _, id in ipairs(UI_IDS) do
 				Ui.Toggles[id] = nil
 				Ui.Options[id] = nil
 			end
-			if uiWindow.Tabs[1] then uiWindow:ShowTab(uiWindow.Tabs[1]) end
 		end)
 	end
 	if genv.BaseballHelperUnload == unload then genv.BaseballHelperUnload = nil end
@@ -922,4 +951,4 @@ track(Ui.ScreenGui.AncestryChanged:Connect(function(_, parent)
 	if parent == nil then unload() end
 end))
 
-notify("로드 완료. baseball 탭 / RightShift로 메뉴 숨기기·보이기.")
+notify("로드 완료. main 탭 / 왼쪽 위 Toggle UI로 메뉴 숨기기·보이기.")
